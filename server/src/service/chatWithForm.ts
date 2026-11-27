@@ -5,17 +5,10 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { extractionSchema } from "../schemas/extractionSchema.js";
 import { formInputSchema } from "../routes/forms.js";
+import { ExtractionError, generateGeminiJson, useGemini } from "./gemini.js";
+import type { ModelMessage } from "./gemini.js";
 
-export class ExtractionError extends Error {
-  constructor(
-    message: string,
-    public readonly status = 502,
-    public readonly errors?: z.ZodIssue[],
-  ) {
-    super(message);
-    this.name = "ExtractionError";
-  }
-}
+export { ExtractionError };
 
 const chatResponseSchema = z.object({
   reply: z.string(),
@@ -26,15 +19,11 @@ type ChatResponse = z.infer<typeof chatResponseSchema>;
 
 type Conversation = {
   formId: string;
-  messages: Anthropic.MessageParam[];
+  messages: ModelMessage[];
   busy: boolean;
 };
 
 const conversations = new Map<string, Conversation>();
-
-const client = new Anthropic({
-  apiKey: process.env["ANTHROPIC_API_KEY"],
-});
 
 const SYSTEM_PROMPT = `
 You help customer support review and improve a test-request form.
@@ -86,9 +75,9 @@ export async function chatWithForm({
     throw new ExtractionError("Chat message cannot be empty.", 400);
   }
 
-  const model = process.env["ANTHROPIC_MODEL"];
-
-  if (!model) {
+  const gemini = useGemini();
+  const model = process.env.ANTHROPIC_MODEL ?? "";
+  if (!gemini && !model) {
     throw new ExtractionError("The Claude model is not configured.", 503);
   }
 
@@ -130,7 +119,7 @@ export async function chatWithForm({
   conversation.busy = true;
 
   try {
-    const userMessage: Anthropic.MessageParam = {
+    const userMessage: ModelMessage = {
       role: "user",
       content: JSON.stringify({
         sourceDocument: extractedText,
@@ -142,11 +131,52 @@ export async function chatWithForm({
     };
 
     // Build the request without changing stored history yet.
-    const requestMessages: Anthropic.MessageParam[] = [
+    const requestMessages = [
       ...conversation.messages,
       userMessage,
     ];
 
+    const responseJson = gemini
+      ? await generateGeminiJson(SYSTEM_PROMPT, requestMessages, chatResponseSchema)
+      : await generateClaudeChat(model, requestMessages);
+
+    const parsed = chatResponseSchema.safeParse(responseJson);
+
+    if (!parsed.success) {
+      throw new ExtractionError(
+        `${gemini ? "Gemini" : "Claude"}'s response failed validation.`,
+        502,
+        parsed.error.issues,
+      );
+    }
+
+    const result = parsed.data;
+    if (result.proposedForm !== null) {
+      const proposal = formInputSchema.safeParse(result.proposedForm);
+      if (!proposal.success) {
+        throw new ExtractionError("Proposed form failed business validation.", 502, proposal.error.issues);
+      }
+      result.proposedForm = proposal.data;
+    }
+
+    // Only commit the turn after receiving a valid response.
+    conversation.messages.push(
+      userMessage,
+      {
+        role: "assistant",
+        content: JSON.stringify(result),
+      },
+    );
+
+    return { conversationId: id, result };
+  } finally {
+    conversation.busy = false;
+  }
+}
+
+async function generateClaudeChat(model: string, requestMessages: ModelMessage[]): Promise<unknown> {
+  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  try {
     const message = await client.messages.create({
       model,
       max_tokens: 4096,
@@ -178,42 +208,11 @@ export async function chatWithForm({
       throw new ExtractionError("Claude returned an empty response.");
     }
 
-    let responseJson: unknown;
-
     try {
-      responseJson = JSON.parse(responseText);
+      return JSON.parse(responseText) as unknown;
     } catch {
       throw new ExtractionError("Claude returned invalid JSON.");
     }
-
-    const parsed = chatResponseSchema.safeParse(responseJson);
-
-    if (!parsed.success) {
-      throw new ExtractionError("Claude's response failed validation.", 502, parsed.error.issues);
-    }
-
-    const result = parsed.data;
-    if (result.proposedForm !== null) {
-      const proposal = formInputSchema.safeParse(result.proposedForm);
-      if (!proposal.success) {
-        throw new ExtractionError("Proposed form failed business validation.", 502, proposal.error.issues);
-      }
-      result.proposedForm = proposal.data;
-    }
-
-    // Only commit the turn after receiving a valid response.
-    conversation.messages.push(
-      userMessage,
-      {
-        role: "assistant",
-        content: JSON.stringify(result),
-      },
-    );
-
-    return {
-      conversationId: id,
-      result,
-    };
   } catch (error) {
     if (error instanceof ExtractionError) throw error;
 
@@ -236,7 +235,5 @@ export async function chatWithForm({
     }
 
     throw error;
-  } finally {
-    conversation.busy = false;
   }
 }

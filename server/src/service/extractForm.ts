@@ -2,13 +2,9 @@ import "dotenv/config";
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { extractionSchema } from "../schemas/extractionSchema.js";
+import { ExtractionError, generateGeminiJson, useGemini } from "./gemini.js";
 
-export class ExtractionError extends Error {
-    constructor(message: string, public readonly status = 502) {
-        super(message);
-        this.name = "ExtractionError";
-    }
-}
+export { ExtractionError };
 type DocumentPage = {
     pageNumber: number;
     text: string;
@@ -71,6 +67,14 @@ Do not copy its fields or limits unless the document supports them.
         const text = pages
             .map((p) => `Page ${p.pageNumber}:\n${p.text}`)
             .join("\n\n");
+
+        if (useGemini()) {
+            return await generateGeminiJson(
+                SYSTEM_PROMPT,
+                [{ role: "user", content: text }],
+                extractionSchema,
+            );
+        }
 
         const client = new Anthropic({
             apiKey: process.env["ANTHROPIC_API_KEY"] // This is the default and can be omitted
