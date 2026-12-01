@@ -4,8 +4,9 @@ import { apiRequest, ApiError } from "./api";
 export type ChatResponse = { conversationId: string; result: { reply: string; proposedForm: FormDraft | null } };
 export type ChatRequest = { message: string; currentForm: FormDraft; conversationId?: string; selectedFieldId?: string };
 export type Proposal = { before: FormDraft; after: FormDraft; fingerprint: string; revision: number; status: "pending" | "applied" | "discarded" };
-export type ChatMessage = { id: string; role: "user" | "assistant"; text: string; failed?: boolean; proposal?: Proposal };
-type ChatState = { messages: ChatMessage[]; conversationId?: string; pending: boolean; error: string; expired: boolean };
+export type ChatMessage = { id: string; role: "user" | "assistant"; text: string; failed?: boolean; proposal?: Proposal; proposedForm?: FormDraft | null };
+type ChatHistory = { conversationId: string; messages: ChatMessage[] } | null;
+type ChatState = { messages: ChatMessage[]; conversationId?: string; pending: boolean; error: string; expired: boolean; historyStatus: "idle" | "loading" | "failed" };
 
 export function editableForm(form: FormDraft): FormDraft {
   return structuredClone({ title: form.title, description: form.description, fields: form.fields });
@@ -29,15 +30,23 @@ export async function sendFormChat(formId: string, body: ChatRequest, signal: Ab
   });
 }
 
-// Local session only. Transport is replaceable for offline integration tests.
+export function loadFormChat(formId: string, signal: AbortSignal): Promise<ChatHistory> {
+  return apiRequest<ChatHistory>(`/forms/${encodeURIComponent(formId)}/chat`, { signal });
+}
+
 export class FormChatSession {
-  private state: ChatState = { messages: [], pending: false, error: "", expired: false };
+  private state: ChatState = { messages: [], pending: false, error: "", expired: false, historyStatus: "idle" };
   private listeners = new Set<() => void>();
   private requestId = 0;
   private controller?: AbortController;
   private formId: string;
   private transport: typeof sendFormChat;
-  constructor(formId: string, transport = sendFormChat) { this.formId = formId; this.transport = transport; }
+  private loadHistory: typeof loadFormChat;
+  constructor(formId: string, transport = sendFormChat, loadHistory = loadFormChat) {
+    this.formId = formId;
+    this.transport = transport;
+    this.loadHistory = loadHistory;
+  }
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private update(patch: Partial<ChatState>) {
@@ -51,7 +60,22 @@ export class FormChatSession {
   };
   startNew = () => {
     this.cancel();
-    this.update({ messages: [], conversationId: undefined, error: "", expired: false });
+    this.update({ messages: [], conversationId: undefined, error: "", expired: false, historyStatus: "idle" });
+  };
+  load = async () => {
+    if (!this.formId) return;
+    this.cancel();
+    const identity = ++this.requestId;
+    this.controller = new AbortController();
+    this.update({ historyStatus: "loading", error: "", expired: false });
+    try {
+      const history = await this.loadHistory(this.formId, this.controller.signal);
+      if (identity !== this.requestId) return;
+      this.update({ messages: history?.messages ?? [], conversationId: history?.conversationId, historyStatus: "idle" });
+    } catch {
+      if (identity !== this.requestId) return;
+      this.update({ historyStatus: "failed", error: "Could not load the saved chat." });
+    }
   };
   finish(id: string, status: Proposal["status"]) {
     this.update({ messages: this.state.messages.map((item) => item.id === id && item.proposal
@@ -59,7 +83,7 @@ export class FormChatSession {
   }
   async send(text: string, draft: FormDraft, revision: number, selectedFieldId?: string): Promise<boolean> {
     const message = text.trim();
-    if (!this.formId || !message || this.state.pending || this.state.expired) return false;
+    if (!this.formId || !message || this.state.pending || this.state.expired || this.state.historyStatus !== "idle") return false;
     const before = editableForm(draft);
     const fingerprint = formFingerprint(before);
     const last = this.state.messages.at(-1);
@@ -87,7 +111,9 @@ export class FormChatSession {
       if (identity !== this.requestId) return false;
       const expired = error instanceof ApiError && error.status === 404 &&
         /^Conversation not found or expired\./i.test(error.serverMessage);
+      const conflict = error instanceof ApiError && error.status === 409;
       this.update({ error: error instanceof Error ? error.message : "Could not send message.", expired,
+        ...(conflict ? { historyStatus: "failed" as const } : {}),
         messages: this.state.messages.map((item) => item.id === user.id ? { ...item, failed: true } : item) });
       return false;
     } finally {

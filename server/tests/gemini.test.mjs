@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { connectChatTestDatabase } from "./chatTestDatabase.mjs";
+import { Conversation } from "../src/models/Conversation.ts";
 import { chatWithForm } from "../src/service/chatWithForm.ts";
 import { extractForm } from "../src/service/extractForm.ts";
 
@@ -39,6 +41,7 @@ function mockGemini(t) {
 }
 
 test("Gemini sends structured extraction and preserves validated chat turns", async (t) => {
+  await connectChatTestDatabase(t);
   const { requests, responses } = mockGemini(t);
   const proposal = { ...form, title: "Proposed title" };
   responses.push(
@@ -56,7 +59,7 @@ test("Gemini sends structured extraction and preserves validated chat turns", as
   ]);
 
   const input = {
-    formId: "test-form",
+    formId: "507f1f77bcf86cd799439011",
     extractedText: "Pressure range 1–3 bar",
     suggestedForm: JSON.stringify(form),
     CSMessage: "Propose a title",
@@ -78,6 +81,12 @@ test("Gemini sends structured extraction and preserves validated chat turns", as
   assert.ok(generationConfig.responseJsonSchema.properties.proposedForm.anyOf.some(
     ({ type }) => type === "null",
   ));
+  responses.push(Response.json(completion("invalid JSON")));
+  await assert.rejects(chatWithForm({ ...input, conversationId: first.conversationId }), {
+    status: 502, message: "Gemini couldn’t reply. Please try again.",
+  });
+  const saved = await Conversation.findOne({ conversationId: first.conversationId }).lean();
+  assert.equal(saved.messages.length, 4);
 });
 
 test("Gemini response and API failures surface controlled errors", async (t) => {

@@ -28,6 +28,28 @@ const draft = { title: "Test", description: "Unsaved edits", fields: [
 ] };
 const response = (proposedForm = null) => ({ conversationId: "conversation-one", result: { reply: "Answer <script>text</script>", proposedForm } });
 
+test("reopening a saved form restores read-only history and reuses its conversation ID", async (t) => {
+  let history = null;
+  t.mock.method(globalThis, "fetch", async () => Response.json(history));
+  const requests = [];
+  const session = new FormChatSession("saved-id", async (_id, body) => {
+    requests.push(body);
+    return response();
+  });
+  await session.load();
+  assert.deepEqual(session.getSnapshot().messages, []);
+  assert.equal(session.getSnapshot().historyStatus, "idle");
+  history = {
+    conversationId: "conversation-one",
+    messages: [{ id: "0", role: "assistant", text: "Saved answer", proposedForm: draft }],
+  };
+  await session.load();
+  assert.deepEqual(session.getSnapshot().messages, history.messages);
+  assert.equal(session.getSnapshot().messages[0].proposal, undefined);
+  await session.send("Follow up", draft, 1);
+  assert.equal(requests[0].conversationId, history.conversationId);
+});
+
 test("chat sends latest editable state and context, retains the conversation, and never auto-applies", async () => {
   const requests = [];
   const session = new FormChatSession("saved-id", async (id, body) => {

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import express from "express";
+import { connectChatTestDatabase } from "./chatTestDatabase.mjs";
+import { Conversation } from "../src/models/Conversation.ts";
 
 // Set before loading the service; all SDK calls below are mocked.
 process.env.ANTHROPIC_API_KEY = "offline-test-placeholder";
@@ -105,14 +107,17 @@ test("chat endpoint validates context and forwards only verified data without sa
 });
 
 test("service preserves history, ownership and locking, and validates proposals before commit", async (t) => {
+  await connectChatTestDatabase(t);
   t.after(() => t.mock.restoreAll());
   // Any accidental unmocked HTTP request fails locally rather than reaching Claude.
   t.mock.method(globalThis, "fetch", async () => { throw new Error("Network forbidden in service tests"); });
   const requests = [];
   let reply = sdkMessage(validResult);
   let hold;
+  let onRequest;
   t.mock.method(Messages.prototype, "create", async (input) => {
     requests.push(JSON.parse(JSON.stringify(input)));
+    onRequest?.();
     if (hold) return hold;
     return reply;
   });
@@ -130,7 +135,7 @@ test("service preserves history, ownership and locking, and validates proposals 
   const continued = { ...input, conversationId: first.conversationId };
   const before = requests.length;
   await assert.rejects(() => chatWithForm({ ...input, conversationId: randomUUID() }), (error) => error.status === 404);
-  await assert.rejects(() => chatWithForm({ ...continued, formId: sourceId }), (error) => error.status === 409);
+  await assert.rejects(() => chatWithForm({ ...continued, formId: sourceId }), (error) => error.status === 404);
   assert.equal(requests.length, before);
   const invalidForms = [
     { ...currentForm, fields: [currentForm.fields[0], currentForm.fields[0]] },
@@ -163,5 +168,57 @@ test("service preserves history, ownership and locking, and validates proposals 
   await chatWithForm(continued);
   assert.equal(requests.at(-1).messages.length, 5);
   assert.equal(JSON.parse(requests.at(-1).messages[3].content).proposedForm.title, "Updated");
+  const conversation = await Conversation.findOne({ conversationId: first.conversationId }).lean();
+  assert.deepEqual(conversation.messages.map(({ role }) => role),
+    ["user", "assistant", "user", "assistant", "user", "assistant"]);
+  assert.ok(conversation.messages.every(({ createdAt }) => createdAt instanceof Date));
+
+  // Simulate a separate backend writing after this request loaded its history.
+  const started = new Promise((resolve) => { onRequest = resolve; });
+  hold = new Promise((resolve) => { release = resolve; });
+  const stale = chatWithForm(continued);
+  const rejected = assert.rejects(stale, {
+    status: 409, message: "Conversation changed. Reload the chat and try again.",
+  });
+  await started;
+  try {
+    await Conversation.updateOne({ _id: conversation._id }, {
+      $push: { messages: { $each: conversation.messages.slice(0, 2) } },
+    });
+  } finally {
+    release(sdkMessage(validResult));
+  }
+  await rejected;
+  assert.equal((await Conversation.findById(conversation._id).lean()).messages.length, 8);
   t.mock.restoreAll();
+});
+
+test("GET chat returns the latest saved conversation for the requested form", async (t) => {
+  await connectChatTestDatabase(t);
+  const form = await Form.create({ title: "Saved form" });
+  const app = express();
+  app.use("/api/forms", createFormChatRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/forms`;
+  const endpoint = `${url}/${form.id}/chat`;
+  assert.equal(await (await fetch(endpoint)).json(), null);
+  const messages = [
+    { role: "user", content: JSON.stringify({ userMessage: "Question", sourceDocument: "Private source context" }) },
+    { role: "assistant", content: JSON.stringify({ reply: "Answer", proposedForm: currentForm }) },
+  ];
+  await Conversation.create({
+    conversationId: randomUUID(), formId: form.id, messages,
+    updatedAt: new Date("2020-01-01"),
+  });
+  const latest = await Conversation.create({ conversationId: randomUUID(), formId: form.id, messages });
+  const response = await fetch(endpoint);
+  assert.equal(response.status, 200);
+  const history = await response.json();
+  assert.equal(history.conversationId, latest.conversationId);
+  assert.deepEqual(history.messages.map(({ role, text }) => [role, text]), [["user", "Question"], ["assistant", "Answer"]]);
+  assert.deepEqual(history.messages[1].proposedForm, currentForm);
+  assert.ok(!JSON.stringify(history).includes("Private source context"));
+  assert.equal((await fetch(`${url}/${sourceId}/chat`)).status, 404);
 });

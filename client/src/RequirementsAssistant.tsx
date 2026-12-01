@@ -20,8 +20,11 @@ export function RequirementsAssistant({ draft, formId, revision, contextId, onCl
   const end = useRef<HTMLDivElement>(null);
   const context = draft.fields.find((field) => field.id === contextId);
   const fingerprint = formFingerprint(draft);
-  const blocked = !formId || state.pending || state.expired;
-  useEffect(() => () => session.cancel(), [session]);
+  const blocked = !formId || state.pending || state.expired || state.historyStatus !== "idle";
+  useEffect(() => {
+    void session.load();
+    return () => session.cancel();
+  }, [session]);
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [state.messages, state.pending]);
 
   async function send(text: string) {
@@ -43,12 +46,14 @@ export function RequirementsAssistant({ draft, formId, revision, contextId, onCl
       <button type="button" aria-label="Clear selected field context" onClick={onClearContext}><X size={15} /></button>
     </div>}
     {state.error && <div className="chat-error" role="alert">{state.error}
+      {state.historyStatus === "failed" && <button type="button" onClick={() => void session.load()}>Reload chat</button>}
       {state.expired && <button type="button" onClick={() => { session.startNew(); setReviewId(""); }}>Start new conversation</button>}
     </div>}
     {tab === "Evidence" ? <div className="evidence-empty"><FileText size={28} /><h3>Source evidence not available yet</h3>
       <p>Document-to-field mappings have not been implemented. No stored quotes, page references, or confidence scores are available.</p></div> : <>
       <div className="chat-messages" role="log" aria-label="Form conversation" aria-live="polite" aria-busy={state.pending}>
-        {!state.messages.length && <p>Ask about requirements, dependencies, or a change to this form. Proposals stay unsaved until you apply and save them.</p>}
+        {state.historyStatus === "loading" && <p role="status">Loading saved chat…</p>}
+        {!state.messages.length && state.historyStatus === "idle" && <p>Ask about requirements, dependencies, or a change to this form. Proposals stay unsaved until you apply and save them.</p>}
         {state.messages.map((item) => {
           const proposal = item.proposal;
           const stale = proposal?.status === "pending" && (proposal.fingerprint !== fingerprint || proposal.revision !== revision);
@@ -61,6 +66,10 @@ export function RequirementsAssistant({ draft, formId, revision, contextId, onCl
             }) : [];
           return <div key={item.id} className={`chat-message ${item.role}`}>
             <small>{item.role === "user" ? "You" : "Assistant"}{item.failed && " · Request failed"}</small><p>{item.text}</p>
+            {item.proposedForm && <details className="proposal-card">
+              <summary>Previous proposal (read-only)</summary>
+              <pre>{JSON.stringify(item.proposedForm, null, 2)}</pre>
+            </details>}
             {proposal && <section className="proposal-card" aria-label="Form change proposal">
               <strong>Proposed form update</strong>
               <p>{proposal.before.fields.length} fields before · {proposal.after.fields.length} fields after. Review the complete definition before applying.</p>
@@ -102,7 +111,7 @@ export function RequirementsAssistant({ draft, formId, revision, contextId, onCl
             }
           }} placeholder="Ask about requirements or dependencies…" rows={2} />
         <button type="submit" className="primary" aria-label="Send message" disabled={blocked || !input.trim()}><Send size={17} /></button>
-      </form><p className="assistant-footnote">{!formId ? "Save this form first. " : ""}Enter to send · Shift+Enter for a new line. Chat is local to this page and is not saved with your form.</p>
+      </form><p className="assistant-footnote">{!formId ? "Save this form first. " : ""}Enter to send · Shift+Enter for a new line. Chat history is saved with this form.</p>
     </>}
   </aside>;
 }

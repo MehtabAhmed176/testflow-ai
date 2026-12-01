@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
+import { Conversation } from "../models/Conversation.js";
 import { extractionSchema } from "../schemas/extractionSchema.js";
 import { formInputSchema } from "../routes/forms.js";
 import { ExtractionError, generateGeminiJson, useGemini } from "./gemini.js";
@@ -17,13 +18,7 @@ const chatResponseSchema = z.object({
 
 type ChatResponse = z.infer<typeof chatResponseSchema>;
 
-type Conversation = {
-  formId: string;
-  messages: ModelMessage[];
-  busy: boolean;
-};
-
-const conversations = new Map<string, Conversation>();
+const activeConversations = new Set<string>();
 
 const SYSTEM_PROMPT = `
 You help customer support review and improve a test-request form.
@@ -82,43 +77,21 @@ export async function chatWithForm({
   }
 
   const id = conversationId ?? randomUUID();
-  let conversation = conversations.get(id);
-
-  if (conversationId && !conversation) {
-    throw new ExtractionError(
-      "Conversation not found or expired. Start a new conversation.",
-      404,
-    );
+  const lockKey = `${formId}:${id}`;
+  if (activeConversations.has(lockKey)) {
+    throw new ExtractionError("A response is already being generated for this conversation.", 409);
   }
-
-  if (!conversation) {
-    conversation = {
-      formId,
-      messages: [],
-      busy: false,
-    };
-
-    conversations.set(id, conversation);
-  }
-
-  if (conversation.formId !== formId) {
-    throw new ExtractionError(
-      "This conversation belongs to a different form.",
-      409,
-    );
-  }
-
-  // Prevent overlapping requests from corrupting message order.
-  if (conversation.busy) {
-    throw new ExtractionError(
-      "A response is already being generated for this conversation.",
-      409,
-    );
-  }
-
-  conversation.busy = true;
+  activeConversations.add(lockKey);
 
   try {
+    const conversation = conversationId
+      ? await Conversation.findOne({ conversationId, formId }).lean()
+      : null;
+    if (conversationId && !conversation) {
+      throw new ExtractionError("Conversation not found or expired. Start a new conversation.", 404);
+    }
+    const history = conversation?.messages ?? [];
+
     const userMessage: ModelMessage = {
       role: "user",
       content: JSON.stringify({
@@ -132,46 +105,69 @@ export async function chatWithForm({
 
     // Build the request without changing stored history yet.
     const requestMessages = [
-      ...conversation.messages,
+      ...history.map(({ role, content }) => ({ role, content })),
       userMessage,
     ];
 
-    const responseJson = gemini
-      ? await generateGeminiJson(SYSTEM_PROMPT, requestMessages, chatResponseSchema)
-      : await generateClaudeChat(model, requestMessages);
-
-    const parsed = chatResponseSchema.safeParse(responseJson);
-
-    if (!parsed.success) {
-      throw new ExtractionError(
-        `${gemini ? "Gemini" : "Claude"}'s response failed validation.`,
-        502,
-        parsed.error.issues,
-      );
-    }
-
-    const result = parsed.data;
-    if (result.proposedForm !== null) {
-      const proposal = formInputSchema.safeParse(result.proposedForm);
-      if (!proposal.success) {
-        throw new ExtractionError("Proposed form failed business validation.", 502, proposal.error.issues);
+    let result: ChatResponse;
+    try {
+      result = await generateChatReply(gemini, model, requestMessages);
+    } catch (error) {
+      if (gemini) {
+        throw new ExtractionError("Gemini couldn’t reply. Please try again.", error instanceof ExtractionError ? error.status : 502);
       }
-      result.proposedForm = proposal.data;
+      throw error;
     }
 
-    // Only commit the turn after receiving a valid response.
-    conversation.messages.push(
-      userMessage,
-      {
-        role: "assistant",
-        content: JSON.stringify(result),
-      },
-    );
+    const createdAt = new Date();
+    const turn = [
+      { ...userMessage, createdAt },
+      { role: "assistant" as const, content: JSON.stringify(result), createdAt },
+    ];
+    if (conversation) {
+      const write = await Conversation.updateOne(
+        { _id: conversation._id, [`messages.${history.length}`]: { $exists: false } },
+        { $push: { messages: { $each: turn } } },
+        { runValidators: true },
+      );
+      if (write.modifiedCount !== 1) {
+        throw new ExtractionError("Conversation changed. Reload the chat and try again.", 409);
+      }
+    } else {
+      await Conversation.create({ conversationId: id, formId, messages: turn });
+    }
 
     return { conversationId: id, result };
   } finally {
-    conversation.busy = false;
+    activeConversations.delete(lockKey);
   }
+}
+
+async function generateChatReply(gemini: boolean, model: string, requestMessages: ModelMessage[]): Promise<ChatResponse> {
+  const responseJson = gemini
+    ? await generateGeminiJson(SYSTEM_PROMPT, requestMessages, chatResponseSchema)
+    : await generateClaudeChat(model, requestMessages);
+
+  const parsed = chatResponseSchema.safeParse(responseJson);
+
+  if (!parsed.success) {
+    throw new ExtractionError(
+      `${gemini ? "Gemini" : "Claude"}'s response failed validation.`,
+      502,
+      parsed.error.issues,
+    );
+  }
+
+  const result = parsed.data;
+  if (result.proposedForm !== null) {
+    const proposal = formInputSchema.safeParse(result.proposedForm);
+    if (!proposal.success) {
+      throw new ExtractionError("Proposed form failed business validation.", 502, proposal.error.issues);
+    }
+    result.proposedForm = proposal.data;
+  }
+
+  return result;
 }
 
 async function generateClaudeChat(model: string, requestMessages: ModelMessage[]): Promise<unknown> {

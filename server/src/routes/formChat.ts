@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { CustomerDocument } from "../models/CustomerDocument.js";
 import { Form } from "../models/Form.js";
+import { Conversation } from "../models/Conversation.js";
 import { chatWithForm, ExtractionError } from "../service/chatWithForm.js";
 import { formInputSchema } from "./forms.js";
 
@@ -16,6 +17,36 @@ const chatInputSchema = z.object({
 // Replaceable in endpoint tests so they never call Claude.
 export function createFormChatRouter(chat = chatWithForm) {
   const router = Router();
+  router.get("/:formId/chat", async (req, res, next) => {
+    try {
+      const { formId } = req.params;
+      if (!mongoose.isObjectIdOrHexString(formId)) {
+        res.status(400).json({ message: "Invalid form ID" });
+        return;
+      }
+      if (!await Form.exists({ _id: formId })) {
+        res.status(404).json({ message: "Form not found" });
+        return;
+      }
+      const conversation = await Conversation.findOne({ formId, "messages.0": { $exists: true } })
+        .sort({ updatedAt: -1, _id: -1 }).lean();
+      if (!conversation) {
+        res.json(null);
+        return;
+      }
+      res.json({
+        conversationId: conversation.conversationId,
+        messages: conversation.messages.map(({ role, content, createdAt }, index) => {
+          const payload = JSON.parse(content);
+          return role === "user"
+            ? { id: String(index), role, text: payload.userMessage, createdAt }
+            : { id: String(index), role, text: payload.reply, proposedForm: payload.proposedForm, createdAt };
+        }),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
   router.post("/:formId/chat", async (req, res, next) => {
     try {
       const { formId } = req.params;
@@ -53,7 +84,6 @@ export function createFormChatRouter(chat = chatWithForm) {
         }
         extractedText = source.pages.map((page) => `Page ${page.pageNumber}:\n${page.text}`).join("\n\n");
       }
-      console.log(`Req Body: ${req.body}`)
       const response = await chat({
         formId: String(savedForm._id), conversationId, extractedText,
         suggestedForm: JSON.stringify(currentForm), CSMessage: message, selectedFieldId,
