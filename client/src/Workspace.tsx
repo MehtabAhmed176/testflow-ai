@@ -3,7 +3,10 @@ import App from "./App";
 import type { BuilderHandle } from "./App";
 import DocumentsPage from "./DocumentsPage";
 
-export default function Workspace() {
+export default function Workspace({ onSignOut, signingOut }: {
+  onSignOut: () => void;
+  signingOut: boolean;
+}) {
   const [page, setPage] = useState<"documents" | "builder">(window.location.pathname.startsWith("/forms/") ? "builder" : "documents");
   const [accepting, setAccepting] = useState(false);
   const [builderBusy, setBuilderBusy] = useState(false);
@@ -72,6 +75,9 @@ export default function Workspace() {
           }}
         >
           Form builder
+        </button>
+        <button className="workspace-sign-out" type="button" disabled={signingOut || accepting || builderBusy} onClick={onSignOut}>
+          Sign out
         </button>
       </nav>
 

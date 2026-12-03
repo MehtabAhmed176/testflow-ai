@@ -17,6 +17,10 @@
   color: #635bff;
 }
 
+.app-navigation .workspace-sign-out {
+  margin-inline-start: auto;
+}
+
 .documents-page {
   max-width: 1440px;
   margin: auto;

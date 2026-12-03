@@ -10,7 +10,7 @@ type DocumentSummary = {
   _id: string;
   filename: string;
   size: number;
-  status: "text_extracted" | "needs_ocr";
+  status: "queued" | "processing" | "text_extracted" | "needs_ocr" | "failed";
   createdAt: string;
 };
 
@@ -26,9 +26,10 @@ async function request<T>(path = "", options?: RequestInit): Promise<T> {
 }
 
 function statusLabel(status: DocumentSummary["status"]) {
-  return status === "text_extracted"
-    ? "Text extracted"
-    : "OCR needed";
+  return {
+    queued: "Queued", processing: "Processing", text_extracted: "Text extracted",
+    needs_ocr: "OCR needed", failed: "Processing failed",
+  }[status];
 }
 
 export default function DocumentsPage({ canAccept, onAccepted, onReopen, onAcceptanceBusy }: {
@@ -79,6 +80,21 @@ export default function DocumentsPage({ canAccept, onAccepted, onReopen, onAccep
       active = false;
     };
   }, []);
+
+  const pendingId = selected?.status === "queued" || selected?.status === "processing" ? selected._id : undefined;
+  const hasPending = Boolean(pendingId) || documents.some(({ status }) => status === "queued" || status === "processing");
+  useEffect(() => {
+    if (!hasPending) return;
+    const timer = window.setInterval(() => {
+      void request<DocumentSummary[]>().then(setDocuments).catch(() => {});
+      if (pendingId) {
+        void request<CustomerDocument>(`/${pendingId}`).then((document) => {
+          setSelected((current) => current?._id === pendingId ? document : current);
+        }).catch(() => {});
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [hasPending, pendingId]);
 
   async function openDocument(id: string) {
     if (extractionInFlight.current || acceptanceInFlight.current) return;
@@ -142,11 +158,12 @@ export default function DocumentsPage({ canAccept, onAccepted, onReopen, onAccep
       const body = new FormData();
       body.append("file", file);
 
-      const document = await request<CustomerDocument>("", {
+      const { submissionId } = await request<{ submissionId: string }>("", {
         method: "POST",
         body,
       });
 
+      const document = await request<CustomerDocument>(`/${submissionId}`);
       setSelected(document);
       setGenerated(null);
       setAccepted(null);
@@ -158,11 +175,7 @@ export default function DocumentsPage({ canAccept, onAccepted, onReopen, onAccep
       setFile(null);
       if (fileInput.current) fileInput.current.value = "";
 
-      setMessage(
-        document.status === "needs_ocr"
-          ? "Document saved. It needs OCR before its text can be read."
-          : "Document uploaded and text extracted.",
-      );
+      setMessage("PDF submitted for processing.");
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Upload failed",
@@ -278,7 +291,7 @@ export default function DocumentsPage({ canAccept, onAccepted, onReopen, onAccep
               type="submit"
               disabled={!file || uploading || extracting || accepting}
             >
-              {uploading ? "Uploading and extracting…" : "Upload document"}
+              {uploading ? "Uploading…" : "Upload document"}
             </button>
           </form>
 
@@ -372,6 +385,10 @@ export default function DocumentsPage({ canAccept, onAccepted, onReopen, onAccep
                     or scanned PDF. OCR processing has not been connected yet.
                   </p>
                 </div>
+              ) : selected.status === "failed" ? (
+                <p role="status">Processing failed. Check the PDF and submit it again if needed.</p>
+              ) : pendingId ? (
+                <p role="status">Text will appear when processing finishes.</p>
               ) : (
                 <div className="extracted-pages">
                   {selected.pages.map((page) => (

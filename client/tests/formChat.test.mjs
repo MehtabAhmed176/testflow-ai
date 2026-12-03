@@ -21,7 +21,27 @@ function load(name) {
   );
   return module.exports;
 }
-const { ApiError } = load("api");
+const { ApiError, apiRequest, onReviewerSessionRequired } = load("api");
+
+test("the API includes the reviewer cookie and signals when a protected session expires", async (t) => {
+  let code = "UNRELATED";
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    assert.equal(options.credentials, "include");
+    return Response.json({ code, message: "Unauthorized" }, { status: 401 });
+  });
+  let notifications = 0;
+  const unsubscribe = onReviewerSessionRequired(() => { notifications++; });
+  try {
+    await assert.rejects(apiRequest("/forms"), ApiError);
+    code = "REVIEWER_SESSION_REQUIRED";
+    await assert.rejects(apiRequest("/auth/session"), ApiError);
+    assert.equal(notifications, 0);
+    await assert.rejects(apiRequest("/forms"), ApiError);
+    assert.equal(notifications, 1);
+  } finally {
+    unsubscribe();
+  }
+});
 const { FormChatSession, formFingerprint } = load("formChat");
 const draft = { title: "Test", description: "Unsaved edits", fields: [
   { id: "temperature", label: "Temperature", type: "number", required: false },

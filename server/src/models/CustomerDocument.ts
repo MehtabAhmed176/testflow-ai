@@ -6,9 +6,10 @@ const customerDocumentSchema = new Schema(
     size: { type: Number, required: true },
     status: {
       type: String,
-      enum: ["text_extracted", "needs_ocr"],
+      enum: ["queued", "processing", "text_extracted", "needs_ocr", "failed"],
       required: true,
     },
+    pdf: { type: Buffer, select: false },
     pages: [
       {
         _id: false,
@@ -19,6 +20,8 @@ const customerDocumentSchema = new Schema(
   },
   { timestamps: true },
 );
+
+customerDocumentSchema.index({ status: 1, createdAt: 1 });
 
 export const CustomerDocument = mongoose.model(
   "CustomerDocument",

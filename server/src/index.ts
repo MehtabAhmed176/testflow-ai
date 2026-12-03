@@ -1,41 +1,10 @@
 import "dotenv/config";
-import express from "express";
-import cors from "cors";
 import mongoose from "mongoose";
-import { errorHandler } from "./middleware/errorHandler.js";
-import { formsRouter } from "./routes/forms.js";
-import { documentsRouter } from "./routes/documents.js";
-import { extractionRouter } from "./routes/extraction.js";
-import { acceptanceRouter } from "./routes/acceptance.js";
-import { formChatRouter } from "./routes/formChat.js";
+import { createApp } from "./app.js";
+import { createPdfIntake } from "./service/pdfIntake.js";
 
-const app = express();
 const port = Number(process.env.PORT || 4000);
 const mongoUri = process.env.MONGODB_URI;
-
-app.use(cors({
-  origin: process.env.CLIENT_ORIGIN || "http://localhost:5173",
-}));
-
-// Let route schemas validate valid JSON primitives (including null) as bodies.
-app.use(express.json({ limit: "1mb", strict: false }));
-
-app.get("/api/health", (_req, res) => {
-  const connected = mongoose.connection.readyState === 1;
-
-  res.status(connected ? 200 : 503).json({
-    status: connected ? "ok" : "unavailable",
-    database: connected ? "connected" : "disconnected",
-  });
-});
-// Api routes
-app.use("/api/forms", formsRouter);
-app.use("/api/forms", formChatRouter);
-app.use("/api/documents", documentsRouter);
-app.use("/api/documents", extractionRouter);
-app.use("/api/documents", acceptanceRouter);
-
-app.use(errorHandler);
 
 async function start() {
   if (!mongoUri) {
@@ -45,7 +14,10 @@ async function start() {
   await mongoose.connect(mongoUri);
   console.log("MongoDB connected");
 
-  app.listen(port, () => {
+  const intake = createPdfIntake();
+  await intake.requeueInterrupted();
+  void intake.drain().catch(console.error);
+  createApp({ intake }).listen(port, () => {
     console.log(`Backend running at http://localhost:${port}`);
   });
 }
