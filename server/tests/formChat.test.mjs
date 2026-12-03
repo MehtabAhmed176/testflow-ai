@@ -10,8 +10,8 @@ process.env.ANTHROPIC_API_KEY = "offline-test-placeholder";
 process.env.ANTHROPIC_MODEL = "offline-test-model";
 const { createFormChatRouter } = await import("../src/routes/formChat.ts");
 const { chatWithForm, ExtractionError } = await import("../src/service/chatWithForm.ts");
-const { Form } = await import("../src/models/Form.ts");
-const { CustomerDocument } = await import("../src/models/CustomerDocument.ts");
+const { TestFormDraft } = await import("../src/models/TestFormDraft.ts");
+const { CustomerRequirementsSource } = await import("../src/models/CustomerRequirementsSource.ts");
 const { errorHandler } = await import("../src/middleware/errorHandler.ts");
 const { Messages } = await import("@anthropic-ai/sdk/resources/messages/messages");
 
@@ -35,13 +35,13 @@ test("chat endpoint validates context and forwards only verified data without sa
   let serviceError;
   let result = validResult;
   const conversationId = randomUUID();
-  t.mock.method(Form, "findById", () => ({ lean: async () => savedForm }));
-  const sourceLookup = t.mock.method(CustomerDocument, "findById", (id) => {
+  t.mock.method(TestFormDraft, "findById", () => ({ lean: async () => savedForm }));
+  const sourceLookup = t.mock.method(CustomerRequirementsSource, "findById", (id) => {
     assert.equal(String(id), sourceId);
     return { lean: async () => source };
   });
-  t.mock.method(Form, "create", () => { throw new Error("Chat must not create forms"); });
-  t.mock.method(Form, "findOneAndUpdate", () => { throw new Error("Chat must not update forms"); });
+  t.mock.method(TestFormDraft, "create", () => { throw new Error("Chat must not create forms"); });
+  t.mock.method(TestFormDraft, "findOneAndUpdate", () => { throw new Error("Chat must not update forms"); });
   const app = express();
   app.use(express.json({ strict: false }));
   app.use("/api/forms", createFormChatRouter(async (input) => {
@@ -195,7 +195,7 @@ test("service preserves history, ownership and locking, and validates proposals 
 
 test("GET chat returns the latest saved conversation for the requested form", async (t) => {
   await connectChatTestDatabase(t);
-  const form = await Form.create({ title: "Saved form" });
+  const form = await TestFormDraft.create({ title: "Saved form" });
   const app = express();
   app.use("/api/forms", createFormChatRouter());
   const server = app.listen(0, "127.0.0.1");

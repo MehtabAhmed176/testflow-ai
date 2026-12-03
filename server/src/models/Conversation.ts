@@ -26,7 +26,7 @@ const conversationSchema = new Schema(
     formId: {
       type: Schema.Types.ObjectId,
       required: true,
-      ref: "Form",
+      ref: "TestFormDraft",
     },
     messages: { type: [messageSchema], default: [] },
   },

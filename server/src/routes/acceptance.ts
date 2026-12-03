@@ -1,7 +1,7 @@
 import { Router } from "express";
 import mongoose from "mongoose";
-import { CustomerDocument } from "../models/CustomerDocument.js";
-import { Form } from "../models/Form.js";
+import { CustomerRequirementsSource } from "../models/CustomerRequirementsSource.js";
+import { TestFormDraft } from "../models/TestFormDraft.js";
 import { formInputSchema } from "./forms.js";
 
 export const acceptanceRouter = Router();
@@ -18,7 +18,7 @@ acceptanceRouter.post(
       }
 
       const extractedDocument =
-        await CustomerDocument.findById(documentId).lean();
+        await CustomerRequirementsSource.findById(documentId).lean();
 
       if (!extractedDocument) {
         res.status(404).json({
@@ -45,7 +45,7 @@ acceptanceRouter.post(
         return;
       }
 
-      const savedForm = await Form.create({
+      const savedForm = await TestFormDraft.create({
         ...parsed.data,
         sourceDocumentId: extractedDocument._id,
         status: "draft",

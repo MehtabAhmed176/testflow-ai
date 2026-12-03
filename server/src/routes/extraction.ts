@@ -1,6 +1,6 @@
 import { Router } from "express";
 import mongoose from "mongoose";
-import { CustomerDocument } from "../models/CustomerDocument.js";
+import { CustomerRequirementsSource } from "../models/CustomerRequirementsSource.js";
 import { extractForm, ExtractionError } from "../service/extractForm.js";
 import { formInputSchema } from "./forms.js";
 
@@ -19,7 +19,7 @@ extractionRouter.post(
             }
 
 
-            const customerDoc = await CustomerDocument.findById(documentId).lean()
+            const customerDoc = await CustomerRequirementsSource.findById(documentId).lean()
 
             if (!customerDoc) {
                 res.status(404).json({ message: "Document not found" });

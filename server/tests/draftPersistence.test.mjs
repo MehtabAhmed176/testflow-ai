@@ -4,8 +4,8 @@ import express from "express";
 import mongoose from "mongoose";
 import { formsRouter } from "../src/routes/forms.ts";
 import { acceptanceRouter } from "../src/routes/acceptance.ts";
-import { Form } from "../src/models/Form.ts";
-import { CustomerDocument } from "../src/models/CustomerDocument.ts";
+import { TestFormDraft } from "../src/models/TestFormDraft.ts";
+import { CustomerRequirementsSource } from "../src/models/CustomerRequirementsSource.ts";
 
 // Uses a unique local test database; never imports the AI extraction service.
 test("accepted drafts retain source links and enforce atomic revisions", async () => {
@@ -30,11 +30,11 @@ test("accepted drafts retain source links and enforce atomic revisions", async (
     const form = { title: "Test", description: "Persistence test", fields: [
       { id: "sample", label: "Sample", type: "text", required: true },
     ] };
-    const doc = await CustomerDocument.create({ filename: "test.pdf", size: 100,
+    const doc = await CustomerRequirementsSource.create({ filename: "test.pdf", size: 100,
       status: "text_extracted", pages: [{ pageNumber: 1, text: "Sample requirements" }] });
-    const ocr = await CustomerDocument.create({ filename: "ocr.pdf", size: 100, status: "needs_ocr", pages: [] });
+    const ocr = await CustomerRequirementsSource.create({ filename: "ocr.pdf", size: 100, status: "needs_ocr", pages: [] });
     const missing = new mongoose.Types.ObjectId();
-    const blank = await CustomerDocument.create({ filename: "blank.pdf", size: 100,
+    const blank = await CustomerRequirementsSource.create({ filename: "blank.pdf", size: 100,
       status: "text_extracted", pages: [{ pageNumber: 1, text: "  " }] });
     assert.equal((await call("/api/documents/invalid/accept-form", "POST", { form })).status, 400);
     assert.equal((await call(`/api/documents/${missing}/accept-form`, "POST", { form })).status, 404);
@@ -68,7 +68,7 @@ test("accepted drafts retain source links and enforce atomic revisions", async (
     assert.equal((await call("/api/forms", "POST", { ...form, sourceDocumentId: doc._id })).status, 400);
     assert.equal((await call(`/api/forms/${manual.data._id}`, "PUT", { form, expectedRevision: 1 })).data.revision, 2);
     // Clone: the Mongo driver adds _id to the object passed to insertOne.
-    const legacy = await Form.collection.insertOne(structuredClone(form));
+    const legacy = await TestFormDraft.collection.insertOne(structuredClone(form));
     assert.equal((await call(`/api/forms/${legacy.insertedId}`)).data.revision, 0);
     const legacySave = await call(`/api/forms/${legacy.insertedId}`, "PUT", { form, expectedRevision: 0 });
     assert.equal(legacySave.status, 200);

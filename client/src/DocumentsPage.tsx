@@ -14,7 +14,7 @@ type DocumentSummary = {
   createdAt: string;
 };
 
-type CustomerDocument = DocumentSummary & {
+type CustomerRequirementsSource = DocumentSummary & {
   pages: {
     pageNumber: number;
     text: string;
@@ -39,7 +39,7 @@ export default function DocumentsPage({ canAccept, onAccepted, onReopen, onAccep
   onAcceptanceBusy: (busy: boolean) => void;
 }) {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
-  const [selected, setSelected] = useState<CustomerDocument | null>(null);
+  const [selected, setSelected] = useState<CustomerRequirementsSource | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -88,7 +88,7 @@ export default function DocumentsPage({ canAccept, onAccepted, onReopen, onAccep
     const timer = window.setInterval(() => {
       void request<DocumentSummary[]>().then(setDocuments).catch(() => {});
       if (pendingId) {
-        void request<CustomerDocument>(`/${pendingId}`).then((document) => {
+        void request<CustomerRequirementsSource>(`/${pendingId}`).then((document) => {
           setSelected((current) => current?._id === pendingId ? document : current);
         }).catch(() => {});
       }
@@ -108,7 +108,7 @@ export default function DocumentsPage({ canAccept, onAccepted, onReopen, onAccep
     setMessage("");
 
     try {
-      const document = await request<CustomerDocument>(`/${id}`);
+      const document = await request<CustomerRequirementsSource>(`/${id}`);
 
       if (requestId === selectionRequest.current) {
         setSelected(document);
@@ -163,7 +163,7 @@ export default function DocumentsPage({ canAccept, onAccepted, onReopen, onAccep
         body,
       });
 
-      const document = await request<CustomerDocument>(`/${submissionId}`);
+      const document = await request<CustomerRequirementsSource>(`/${submissionId}`);
       setSelected(document);
       setGenerated(null);
       setAccepted(null);

@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CustomerDocument } from "../models/CustomerDocument.js";
+import { CustomerRequirementsSource } from "../models/CustomerRequirementsSource.js";
 
 type Pages = { pageNumber: number; text: string }[];
 type ParsePdf = (pdf: Buffer, maxPages: number, timeoutMs: number) => Promise<Pages>;
@@ -49,11 +49,11 @@ export function createPdfIntake({
   function submit(filename: string, pdf: Buffer) {
     const write = admission.then(async () => {
       const [pending, totals] = await Promise.all([
-        CustomerDocument.countDocuments({ status: { $in: ["queued", "processing"] } }),
-        CustomerDocument.aggregate<{ bytes: number }>([{ $group: { _id: null, bytes: { $sum: "$size" } } }]),
+        CustomerRequirementsSource.countDocuments({ status: { $in: ["queued", "processing"] } }),
+        CustomerRequirementsSource.aggregate<{ bytes: number }>([{ $group: { _id: null, bytes: { $sum: "$size" } } }]),
       ]);
       if (pending >= queueLimit || (totals[0]?.bytes ?? 0) + pdf.length > storageLimit) return null;
-      return CustomerDocument.create({ filename, size: pdf.length, status: "queued", pdf });
+      return CustomerRequirementsSource.create({ filename, size: pdf.length, status: "queued", pdf });
     });
     admission = write.then(() => undefined, () => undefined);
     return write;
@@ -65,7 +65,7 @@ export function createPdfIntake({
       while (requested) {
         requested = false;
         while (true) {
-          const item = await CustomerDocument.findOneAndUpdate(
+          const item = await CustomerRequirementsSource.findOneAndUpdate(
             { status: "queued" }, { $set: { status: "processing" } },
             { sort: { createdAt: 1, _id: 1 }, returnDocument: "after" },
           ).select("+pdf");
@@ -79,7 +79,7 @@ export function createPdfIntake({
           } catch {
             // Failed files remain visible to reviewers. The next job can proceed.
           }
-          await CustomerDocument.updateOne(
+          await CustomerRequirementsSource.updateOne(
             { _id: item._id, status: "processing" },
             { $set: { status, pages }, $unset: { pdf: 1 } },
           );
@@ -93,7 +93,7 @@ export function createPdfIntake({
   }
 
   async function requeueInterrupted() {
-    await CustomerDocument.updateMany(
+    await CustomerRequirementsSource.updateMany(
       { status: "processing" }, { $set: { status: "queued" } },
     );
   }

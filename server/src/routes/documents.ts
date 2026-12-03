@@ -2,7 +2,7 @@ import { Router } from "express";
 import multer from "multer";
 import mongoose from "mongoose";
 import { createRateLimit } from "../middleware/rateLimit.js";
-import { CustomerDocument } from "../models/CustomerDocument.js";
+import { CustomerRequirementsSource } from "../models/CustomerRequirementsSource.js";
 import type { createPdfIntake } from "../service/pdfIntake.js";
 
 const maxSingleUpload = 10 * 1024 * 1024;
@@ -71,7 +71,7 @@ export function createDocumentRoutes(intake: ReturnType<typeof createPdfIntake>,
 
   documentsRouter.get("/", async (_req, res, next) => {
     try {
-      const documents = await CustomerDocument.find()
+      const documents = await CustomerRequirementsSource.find()
         .select("filename size status createdAt")
         .sort({ createdAt: -1 })
         .limit(100)
@@ -87,7 +87,7 @@ export function createDocumentRoutes(intake: ReturnType<typeof createPdfIntake>,
         res.status(400).json({ message: "Invalid document ID" });
         return;
       }
-      const document = await CustomerDocument.findById(req.params.id).lean();
+      const document = await CustomerRequirementsSource.findById(req.params.id).lean();
       if (!document) {
         res.status(404).json({ message: "Document not found" });
         return;

@@ -39,7 +39,7 @@ function setup({ authOptions, uploadOptions, intakeOptions } = {}) {
 }
 
 beforeEach(async () => {
-  await db.collection("customerdocuments").deleteMany({});
+  await db.collection("customer_requirements_sources").deleteMany({});
   setup();
 });
 
@@ -132,7 +132,7 @@ test("anonymous upload returns a receipt, but only reviewers can read the stored
   expect(response.status).toBe(202);
   const { submissionId } = response.body;
   expect(submissionId).toMatch(/^[a-f\d]{24}$/i);
-  expect(await db.collection("customerdocuments").countDocuments({
+  expect(await db.collection("customer_requirements_sources").countDocuments({
     _id: new mongoose.Types.ObjectId(submissionId),
   })).toBe(1);
   await request(app).get(`/api/documents/${submissionId}`).expect(401);
@@ -149,7 +149,7 @@ test.each([
   ["multiple", [pdf, pdf]],
   ["spoofed PDF", [Buffer.from("plain text")]],
 ])("rejects a %s upload without creating a submission", async (_label, files) => {
-  const collection = db.collection("customerdocuments");
+  const collection = db.collection("customer_requirements_sources");
   const count = await collection.countDocuments();
   expect((await upload(...files)).status).toBe(400);
   expect(await collection.countDocuments()).toBe(count);
@@ -158,7 +158,7 @@ test.each([
 test("accepts the exact file limit and rejects one byte over without a new submission", async () => {
   const atLimit = Buffer.concat([pdf, Buffer.alloc(maxBytes - pdf.length, 32)]);
   expect((await upload(atLimit)).status).toBe(202);
-  const collection = db.collection("customerdocuments");
+  const collection = db.collection("customer_requirements_sources");
   const count = await collection.countDocuments();
   expect((await upload(Buffer.concat([atLimit, Buffer.from(" ")]))).status).toBe(413);
   expect(await collection.countDocuments()).toBe(count);
@@ -229,7 +229,7 @@ test("enforces global upload concurrency across connections and releases cancell
     slow.cancel();
     await slow.close();
   }
-  expect(await db.collection("customerdocuments").countDocuments()).toBe(0);
+  expect(await db.collection("customer_requirements_sources").countDocuments()).toBe(0);
   await upload(pdf).expect(202);
 });
 
@@ -242,7 +242,7 @@ test("ends timed-out uploads without leaving a partial file or queued job", asyn
     slow.cancel();
     await slow.close();
   }
-  expect(await db.collection("customerdocuments").countDocuments()).toBe(0);
+  expect(await db.collection("customer_requirements_sources").countDocuments()).toBe(0);
   await upload(pdf).expect(202);
 });
 
@@ -251,7 +251,7 @@ test("refuses a full queue without issuing a confirmation", async () => {
   const attempts = await Promise.all([upload(pdf), upload(pdf)]);
   expect(attempts.map(({ status }) => status).sort()).toEqual([202, 503]);
   expect(attempts.find(({ status }) => status === 503).body.submissionId).toBeUndefined();
-  expect(await db.collection("customerdocuments").countDocuments()).toBe(1);
+  expect(await db.collection("customer_requirements_sources").countDocuments()).toBe(1);
 });
 
 test("enforces storage quota while keeping existing submissions accessible", async () => {
@@ -270,7 +270,7 @@ test("moves queued PDFs into extracted, failed, or needs-OCR states without Gemi
     await upload(Buffer.from("%PDF-corrupt")).expect(202);
     await upload(scan).expect(202);
     await intake.drain();
-    const collection = db.collection("customerdocuments");
+    const collection = db.collection("customer_requirements_sources");
     const documents = await collection.find().sort({ _id: 1 }).toArray();
     expect(documents.map(({ status }) => status)).toEqual(["text_extracted", "failed", "needs_ocr"]);
     expect(documents[0].pages[0].text).toMatch(/sample/i);
@@ -287,7 +287,7 @@ test("enforces the PDF page limit and continues with the next job", async () => 
   await upload(multipage).expect(202);
   await upload(pdf).expect(202);
   await intake.drain();
-  const documents = await db.collection("customerdocuments").find().sort({ _id: 1 }).toArray();
+  const documents = await db.collection("customer_requirements_sources").find().sort({ _id: 1 }).toArray();
   expect(documents.map(({ status }) => status)).toEqual(["failed", "text_extracted"]);
 });
 
@@ -295,13 +295,13 @@ test("ends a PDF worker that exceeds its processing deadline", async () => {
   setup({ intakeOptions: { timeoutMs: 1 } });
   await upload(pdf).expect(202);
   await intake.drain();
-  expect(await db.collection("customerdocuments").countDocuments({ status: "failed" })).toBe(1);
+  expect(await db.collection("customer_requirements_sources").countDocuments({ status: "failed" })).toBe(1);
 });
 
 test("resumes queued and interrupted work without duplicates", async () => {
   await upload(pdf).expect(202);
   await upload(pdf).expect(202);
-  const collection = db.collection("customerdocuments");
+  const collection = db.collection("customer_requirements_sources");
   await collection.updateOne({}, { $set: { status: "processing" } });
   const replacement = createPdfIntake();
   await replacement.requeueInterrupted();

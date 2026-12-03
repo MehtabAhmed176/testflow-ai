@@ -1,8 +1,8 @@
-﻿import { Router } from "express";
+import { Router } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { CustomerDocument } from "../models/CustomerDocument.js";
-import { Form } from "../models/Form.js";
+import { CustomerRequirementsSource } from "../models/CustomerRequirementsSource.js";
+import { TestFormDraft } from "../models/TestFormDraft.js";
 import { Conversation } from "../models/Conversation.js";
 import { chatWithForm, ExtractionError } from "../service/chatWithForm.js";
 import { formInputSchema } from "./forms.js";
@@ -24,7 +24,7 @@ export function createFormChatRouter(chat = chatWithForm) {
         res.status(400).json({ message: "Invalid form ID" });
         return;
       }
-      if (!await Form.exists({ _id: formId })) {
+      if (!await TestFormDraft.exists({ _id: formId })) {
         res.status(404).json({ message: "Form not found" });
         return;
       }
@@ -60,7 +60,7 @@ export function createFormChatRouter(chat = chatWithForm) {
         return;
       }
       const { message, currentForm, conversationId, selectedFieldId } = parsed.data;
-      const savedForm = await Form.findById(formId).lean();
+      const savedForm = await TestFormDraft.findById(formId).lean();
       if (!savedForm) {
         res.status(404).json({ message: "Form not found" });
         return;
@@ -73,7 +73,7 @@ export function createFormChatRouter(chat = chatWithForm) {
       }
       let extractedText = "";
       if (savedForm.sourceDocumentId) {
-        const source = await CustomerDocument.findById(savedForm.sourceDocumentId).lean();
+        const source = await CustomerRequirementsSource.findById(savedForm.sourceDocumentId).lean();
         if (!source) {
           res.status(404).json({ message: "Linked source document not found" });
           return;

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { Form } from "../models/Form.js";
+import { TestFormDraft } from "../models/TestFormDraft.js";
 
 export const formsRouter = Router();
 
@@ -143,7 +143,7 @@ formsRouter.post("/", async (req, res, next) => {
       return;
     }
 
-    const form = await Form.create(parsed.data);
+    const form = await TestFormDraft.create(parsed.data);
     res.status(201).json(form);
   } catch (error) {
     next(error);
@@ -153,7 +153,7 @@ formsRouter.post("/", async (req, res, next) => {
 // List drafts without downloading all their fields.
 formsRouter.get("/", async (_req, res, next) => {
   try {
-    const forms = await Form.find()
+    const forms = await TestFormDraft.find()
       .select("title description status sourceDocumentId revision createdAt updatedAt")
       .sort({ updatedAt: -1 })
       .limit(100)
@@ -168,7 +168,7 @@ formsRouter.get("/", async (_req, res, next) => {
 // Load one complete form.
 formsRouter.get("/:id", async (req, res, next) => {
   try {
-    const form = await Form.findById(req.params.id).lean();
+    const form = await TestFormDraft.findById(req.params.id).lean();
 
     if (!form) {
       res.status(404).json({ message: "Form not found" });
@@ -199,14 +199,14 @@ formsRouter.put("/:id", async (req, res, next) => {
     const revisionFilter = expectedRevision === 0
       ? { $or: [{ revision: { $exists: false } }, { revision: 0 }] }
       : { revision: expectedRevision };
-    const form = await Form.findOneAndUpdate(
+    const form = await TestFormDraft.findOneAndUpdate(
       { _id: req.params.id, ...revisionFilter },
       { $set: editable, $inc: { revision: 1 } },
       { returnDocument: "after", runValidators: true },
     );
 
     if (!form) {
-      if (await Form.exists({ _id: req.params.id })) {
+      if (await TestFormDraft.exists({ _id: req.params.id })) {
         res.status(409).json({ message: "This form was changed elsewhere. Your edits have not been saved. Reload the saved form before trying again." });
       } else {
         res.status(404).json({ message: "Form not found" });

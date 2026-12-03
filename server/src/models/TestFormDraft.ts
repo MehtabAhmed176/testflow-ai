@@ -37,13 +37,13 @@ const fieldSchema = new Schema(
   { _id: false },
 );
 
-const formSchema = new Schema(
+const testFormDraftSchema = new Schema(
   {
     title: { type: String, required: true, trim: true },
     description: { type: String, default: "" },
     sourceDocumentId: {
       type: Schema.Types.ObjectId,
-      ref: "CustomerDocument",
+      ref: "CustomerRequirementsSource",
       immutable: true,
     },
     revision: { type: Number, default: 1, min: 1 },
@@ -57,4 +57,4 @@ const formSchema = new Schema(
   { timestamps: true },
 );
 
-export const Form = mongoose.model("Form", formSchema);
+export const TestFormDraft = mongoose.model("TestFormDraft", testFormDraftSchema, "test_form_drafts");

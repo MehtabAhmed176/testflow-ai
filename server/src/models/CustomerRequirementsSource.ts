@@ -1,6 +1,6 @@
 import mongoose, { Schema } from "mongoose";
 
-const customerDocumentSchema = new Schema(
+const customerRequirementsSourceSchema = new Schema(
   {
     filename: { type: String, required: true },
     size: { type: Number, required: true },
@@ -21,9 +21,10 @@ const customerDocumentSchema = new Schema(
   { timestamps: true },
 );
 
-customerDocumentSchema.index({ status: 1, createdAt: 1 });
+customerRequirementsSourceSchema.index({ status: 1, createdAt: 1 });
 
-export const CustomerDocument = mongoose.model(
-  "CustomerDocument",
-  customerDocumentSchema,
+export const CustomerRequirementsSource = mongoose.model(
+  "CustomerRequirementsSource",
+  customerRequirementsSourceSchema,
+  "customer_requirements_sources",
 );
