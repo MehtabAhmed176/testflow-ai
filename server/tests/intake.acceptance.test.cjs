@@ -335,7 +335,7 @@ test("reviewer can extract, accept, save with revision protection, and reopen ch
     await intake.drain();
     const cookie = await reviewerCookie();
     const path = `/api/documents/${submissionId}`;
-    const draft = await request(app).post(`${path}/extract-form`).set("Cookie", cookie).expect(200);
+    const draft = await request(app).post(`${path}/extract-form?force=true`).set("Cookie", cookie).expect(200);
     const accepted = await request(app).post(`${path}/accept-form`).set("Cookie", cookie)
       .send({ form: draft.body }).expect(201);
     const formPath = `/api/forms/${accepted.body._id}`;
