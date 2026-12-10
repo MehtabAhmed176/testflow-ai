@@ -2,12 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import App from "./App";
 import type { BuilderHandle } from "./App";
 import DocumentsPage from "./DocumentsPage";
+import AgentOverview from "./AgentOverview";
+
+const overviewPath = "/agent-overview";
+
+function isOverviewPath() {
+  return window.location.pathname.replace(/\/$/, "") === overviewPath;
+}
 
 export default function Workspace({ onSignOut, signingOut }: {
   onSignOut: () => void;
   signingOut: boolean;
 }) {
-  const [page, setPage] = useState<"documents" | "builder">(window.location.pathname.startsWith("/forms/") ? "builder" : "documents");
+  const [page, setPage] = useState<"documents" | "builder" | "overview">(
+    isOverviewPath() ? "overview" : window.location.pathname.startsWith("/forms/") ? "builder" : "documents",
+  );
   const [accepting, setAccepting] = useState(false);
   const [builderBusy, setBuilderBusy] = useState(false);
   const builder = useRef<BuilderHandle>(null);
@@ -41,7 +50,7 @@ export default function Workspace({ onSignOut, signingOut }: {
         else window.history.replaceState(null, "", currentPath.current);
       } else {
         currentPath.current = window.location.pathname;
-        setPage("documents");
+        setPage(isOverviewPath() ? "overview" : "documents");
       }
     }
     void restore();
@@ -76,6 +85,19 @@ export default function Workspace({ onSignOut, signingOut }: {
         >
           Form builder
         </button>
+        <button
+          type="button"
+          className={page === "overview" ? "active" : ""}
+          aria-current={page === "overview" ? "page" : undefined}
+          disabled={accepting || builderBusy}
+          onClick={() => {
+            setPage("overview");
+            if (!isOverviewPath()) window.history.pushState(null, "", overviewPath);
+            currentPath.current = window.location.pathname;
+          }}
+        >
+          Agent Overview
+        </button>
         <button className="workspace-sign-out" type="button" disabled={signingOut || accepting || builderBusy} onClick={onSignOut}>
           Sign out
         </button>
@@ -98,6 +120,9 @@ export default function Workspace({ onSignOut, signingOut }: {
           builderPending.current = pending;
           setBuilderBusy(pending);
         }} />
+      </div>
+      <div hidden={page !== "overview"}>
+        <AgentOverview />
       </div>
     </>
   );

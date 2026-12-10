@@ -21,6 +21,13 @@
   margin-inline-start: auto;
 }
 
+@media (max-width: 700px) {
+  .app-navigation {
+    flex-wrap: wrap;
+    padding: 12px 16px;
+  }
+}
+
 .documents-page {
   max-width: 1440px;
   margin: auto;
